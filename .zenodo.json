@@ -1,0 +1,46 @@
+{
+  "title": "Exact Rainbow and Strong Rainbow Connection Numbers of Odd Square Tori and Four Odd Rectangular Tori",
+  "upload_type": "software",
+  "version": "v1.0.0",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Lyle, Wayde",
+      "affiliation": "Independent (Isle of Man)",
+      "orcid": "0009-0002-3379-4540"
+    }
+  ],
+  "description": "Constructive proof establishing exact rainbow and strong rainbow connection numbers rc(C_n [] C_n) = src(C_n [] C_n) = n - 1 = D for every odd n >= 5 (closing the one-color gap against the published D + 1 upper bound of Wei, Xu and Wang 2018 and Rocha and Almeida 2017 for both parameters), together with explicit SAT edge-coloring witnesses establishing rc = src = D for the four odd rectangular tori C_5 [] C_7, C_5 [] C_9, C_5 [] C_11, and C_5 [] C_13, an exhaustive standalone verification suite across 589,644 unordered pairs for n = 5..25 and all archived witnesses, and hostile negative controls.",
+  "keywords": [
+    "rainbow connection",
+    "strong rainbow connection",
+    "Cartesian product of cycles",
+    "toroidal mesh",
+    "odd square torus",
+    "graph coloring",
+    "combinatorics",
+    "formal verification"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.1142/S1793830918500398",
+      "relation": "references",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.1016/j.dam.2021.04.017",
+      "relation": "references",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.1016/j.procs.2015.07.348",
+      "relation": "references",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.26740/mathunesa.v10n1.p208-217",
+      "relation": "references",
+      "scheme": "doi"
+    }
+  ]
+}

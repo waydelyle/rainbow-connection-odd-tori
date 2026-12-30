@@ -1,0 +1,8 @@
+5x9 k=6 shift=0,0 limit=300000 status=10
+PASS 5x9 V=45 E=90 colors=6/6 D=6 ordered=1980 pairs=990 layers=90,180,225,225,180,90
+7x9 k=7 shift=0,0 limit=300000 status=0
+5x11 k=7 shift=0,0 limit=300000 status=10
+PASS 5x11 V=55 E=110 colors=7/7 D=7 ordered=2970 pairs=1485 layers=110,220,275,275,275,220,110
+5x13 k=8 shift=0,0 limit=300000 status=10
+PASS 5x13 V=65 E=130 colors=8/8 D=8 ordered=4160 pairs=2080 layers=130,260,325,325,325,325,260,130
+7x11 k=8 shift=0,0 limit=300000 status=0

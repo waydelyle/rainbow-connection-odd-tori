@@ -1,0 +1,18 @@
+5x4 k=4 shift=0,0 limit=35000 status=10
+PASS 5x4 V=20 E=40 colors=4/4 D=4 ordered=380 pairs=190 layers=40,70,60,20
+5x6 k=5 shift=0,0 limit=35000 status=10
+PASS 5x6 V=30 E=60 colors=5/5 D=5 ordered=870 pairs=435 layers=60,120,135,90,30
+5x7 k=5 shift=0,0 limit=35000 status=10
+PASS 5x7 V=35 E=70 colors=5/5 D=5 ordered=1190 pairs=595 layers=70,140,175,140,70
+7x4 k=5 shift=0,0 limit=35000 status=10
+PASS 7x4 V=28 E=56 colors=5/5 D=5 ordered=756 pairs=378 layers=56,98,112,84,28
+7x6 k=6 shift=0,0 limit=35000 status=10
+PASS 7x6 V=42 E=84 colors=6/6 D=6 ordered=1722 pairs=861 layers=84,168,231,210,126,42
+7x8 k=7 shift=0,0 limit=35000 status=10
+PASS 7x8 V=56 E=112 colors=7/7 D=7 ordered=3080 pairs=1540 layers=112,224,336,364,280,168,56
+5x9 k=6 shift=0,0 limit=35000 status=0
+7x9 k=7 shift=0,0 limit=35000 status=0
+9x4 k=6 shift=0,0 limit=35000 status=10
+PASS 9x4 V=36 E=72 colors=6/6 D=6 ordered=1260 pairs=630 layers=72,126,144,144,108,36
+9x6 k=7 shift=0,0 limit=35000 status=10
+PASS 9x6 V=54 E=108 colors=7/7 D=7 ordered=2862 pairs=1431 layers=108,216,297,324,270,162,54

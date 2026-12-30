@@ -1,0 +1,8 @@
+5x5 k=4 shift=1,1 limit=20000 status=10
+PASS 5x5 V=25 E=50 colors=4/4 D=4 ordered=600 pairs=300 layers=50,100,100,50
+7x7 k=6 shift=1,1 limit=20000 status=10
+PASS 7x7 V=49 E=98 colors=6/6 D=6 ordered=2352 pairs=1176 layers=98,196,294,294,196,98
+9x9 k=8 shift=1,1 limit=20000 status=10
+PASS 9x9 V=81 E=162 colors=8/8 D=8 ordered=6480 pairs=3240 layers=162,324,486,648,648,486,324,162
+11x11 k=10 shift=1,1 limit=20000 status=10
+PASS 11x11 V=121 E=242 colors=10/10 D=10 ordered=14520 pairs=7260 layers=242,484,726,968,1210,1210,968,726,484,242
