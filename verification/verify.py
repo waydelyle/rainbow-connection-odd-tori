@@ -4,27 +4,62 @@ Usage: python3 verification/verify.py M N K edge_file
 The graph is C_M [] C_N with vertex label x*N + y for (x, y) in Z_M x Z_N.
 No solver or saved paths are needed.
 """
-from collections import Counter, deque
 import sys
+
+sys.dont_write_bytecode = True
+
+from collections import Counter, deque
+import os
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from integrity import (
+    decode_strict_utf8_lf,
+    parse_strict_int,
+    read_regular_file_bytes,
+    require,
+    require_int,
+    split_lf_lines,
+)
+
+_FORBIDDEN_LINE_CHARS = frozenset(
+    ("\x00", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\t")
+)
 
 
 def parse_coloring(m, n, k, lines):
     """Parse and strictly validate an edge-coloring of C_m [] C_n."""
-    if min(m, n) < 3 or k < 1:
-        raise ValueError("invalid parameters")
+    require_int(m, "m", min_val=3)
+    require_int(n, "n", min_val=3)
+    require_int(k, "k", min_val=1)
     size = m * n
     graph = [{} for _ in range(size)]
     for raw in lines:
-        parts = raw.split()
+        require(type(raw) is str, "invalid line type")
+        line = raw[:-1] if raw.endswith("\n") else raw
+        if "\n" in line:
+            raise ValueError("invalid line format")
+        for ch in _FORBIDDEN_LINE_CHARS:
+            if ch in line:
+                raise ValueError("invalid line format")
+        if not line or line != line.strip(" "):
+            raise ValueError("invalid line format")
+        parts = line.split(" ")
         if len(parts) != 3:
             raise ValueError("invalid line format")
-        x, y, c = map(int, parts)
+        x = parse_strict_int(parts[0], "u")
+        y = parse_strict_int(parts[1], "v")
+        c = parse_strict_int(parts[2], "color")
         if not (0 <= x < y < size and 0 <= c < k):
             raise ValueError("invalid edge, order or color")
         i, j = divmod(x, n)
         u, v = divmod(y, n)
-        if not ((i == u and (v - j) % n in (1, n - 1)) or
-                (j == v and (u - i) % m in (1, m - 1))):
+        if not (
+            (i == u and (v - j) % n in (1, n - 1))
+            or (j == v and (u - i) % m in (1, m - 1))
+        ):
             raise ValueError("nonedge")
         if y in graph[x]:
             raise ValueError("duplicate")
@@ -34,8 +69,19 @@ def parse_coloring(m, n, k, lines):
     return graph
 
 
+def _validate_graph_arg(m, n, k, graph):
+    require_int(m, "m", min_val=3)
+    require_int(n, "n", min_val=3)
+    require_int(k, "k", min_val=1)
+    size = m * n
+    require(type(graph) is list and len(graph) == size, "invalid graph container")
+    for adj in graph:
+        require(type(adj) is dict, "invalid adjacency map")
+
+
 def verify_src_graph(m, n, k, graph):
     """Verify strong rainbow connectivity (src <= k) on all ordered pairs."""
+    _validate_graph_arg(m, n, k, graph)
     size = m * n
     hist = Counter()
     for s in range(size):
@@ -81,6 +127,7 @@ def verify_src_graph(m, n, k, graph):
 
 def verify_rc_graph(m, n, k, graph):
     """Verify ordinary (not necessarily geodesic) rainbow connectivity (rc <= k)."""
+    _validate_graph_arg(m, n, k, graph)
     size = m * n
     for s in range(size):
         visited = [set() for _ in range(size)]
@@ -108,8 +155,15 @@ def verify_rc_graph(m, n, k, graph):
 
 
 def check(m, n, k, path):
-    with open(path, encoding="ascii") as data:
-        graph = parse_coloring(m, n, k, data)
+    """Strictly read and verify an edge-coloring file without following symlinks or blocking."""
+    require_int(m, "m", min_val=3)
+    require_int(n, "n", min_val=3)
+    require_int(k, "k", min_val=1)
+    raw_path = os.fspath(path) if isinstance(path, os.PathLike) else path
+    raw_bytes = read_regular_file_bytes(raw_path)
+    text = decode_strict_utf8_lf(raw_bytes, require_trailing_lf=True, ascii_only=True, label="edge_file")
+    lines = split_lf_lines(text, label="edge_file")
+    graph = parse_coloring(m, n, k, lines)
     msg = verify_src_graph(m, n, k, graph)
     print(msg)
     return msg
@@ -117,7 +171,14 @@ def check(m, n, k, path):
 
 if __name__ == "__main__":
     try:
+        if len(sys.argv) != 5:
+            raise ValueError("usage: verify.py M N K edge_file")
         _, m_arg, n_arg, k_arg, path_arg = sys.argv
-        check(int(m_arg), int(n_arg), int(k_arg), path_arg)
+        check(
+            parse_strict_int(m_arg, "M", min_val=3),
+            parse_strict_int(n_arg, "N", min_val=3),
+            parse_strict_int(k_arg, "K", min_val=1),
+            path_arg,
+        )
     except (ValueError, OSError) as exc:
         sys.exit(f"REJECT {exc}")

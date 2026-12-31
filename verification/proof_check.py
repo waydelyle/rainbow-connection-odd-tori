@@ -1,41 +1,78 @@
 """Finite stress tests for Lemma 1 and Lemma 2 in paper/PROOF.md (n = 5..25)."""
-from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+
+import os
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 from formula import diagonal_edges, diagonal_words
+from integrity import (
+    decode_strict_utf8_lf,
+    get_repo_root,
+    parse_strict_int,
+    read_repo_file_bytes,
+    require,
+    require_int,
+    split_lf_lines,
+    verify_release_integrity,
+)
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = get_repo_root(__file__)
 
 
-def audit_lemmas(a):
+def _parse_edge_map(lines, label):
+    edge_map = {}
+    for line in lines:
+        parts = line.split(" ")
+        require(len(parts) == 3, f"Malformed edge line in {label}")
+        u = parse_strict_int(parts[0], "u", min_val=0)
+        w = parse_strict_int(parts[1], "v", min_val=0)
+        c = parse_strict_int(parts[2], "color", min_val=0)
+        require((u, w) not in edge_map, f"Duplicate edge in {label}")
+        edge_map[(u, w)] = c
+    return edge_map
+
+
+def audit_lemmas(a, *, repo_root=ROOT, bytes_cache=None):
+    require_int(a, "a", min_val=2)
     n = 2 * a + 1
     h, v = diagonal_words(a)
     edges = {(u, w): c for u, w, c in diagonal_edges(a)}
 
     # Cross-check against archived witness file when present (n <= 21).
-    archived = ROOT / "witnesses" / f"square{n}.edges"
-    if archived.exists():
-        disk_edges = {
-            (u, w): c
-            for u, w, c in (map(int, s.split()) for s in archived.read_text(encoding="ascii").splitlines())
-        }
-        assert disk_edges == edges, f"Formula mismatch against {archived.name}"
+    if n <= 21:
+        rel = f"witnesses/square{n}.edges"
+        raw = read_repo_file_bytes(repo_root, rel, bytes_cache=bytes_cache)
+        text = decode_strict_utf8_lf(raw, require_trailing_lf=True, ascii_only=True, label=rel)
+        disk_edges = _parse_edge_map(split_lf_lines(text, label=rel), rel)
+        require(disk_edges == edges, f"Formula mismatch against {rel}")
 
     def read(s, t):
         return edges[min(s, t), max(s, t)]
 
     h_read = [read(t * n, ((t + 1) % n) * n) for t in range(n)]
     v_read = [read(t * n, t * n + n - 1) for t in range(n)]
-    assert h_read == h and v_read == v
+    require(h_read == h and v_read == v, "Diagonal edge readout mismatch")
 
     for (s, t), c in edges.items():
         x, y = divmod(s, n)
         u, w = divmod(t, n)
         if x == u:
-            assert c == v[(x - (w if w - y == 1 else y)) % n]
+            expected_c = v[(x - (w if w - y == 1 else y)) % n]
+            require(c == expected_c, "Vertical edge color mismatch")
         else:
-            assert c == h[((x if u - x == 1 else u) - y) % n]
+            expected_c = h[((x if u - x == 1 else u) - y) % n]
+            require(c == expected_c, "Horizontal edge color mismatch")
 
     for word in (h, v):
-        assert all(len(set((word + word)[i:i + a])) == a for i in range(n))
+        require(
+            all(len(set((word + word)[i : i + a])) == a for i in range(n)),
+            "Cyclic window distinctness failed",
+        )
 
     monotone = 0
     split = 0
@@ -52,7 +89,8 @@ def audit_lemmas(a):
                 if not ((mask >> c) & 1)
             }
             counts = {k for _, k in states}
-            assert set(range(max(0, size - a), min(size, a) + 1)) <= counts
+            required_counts = set(range(max(0, size - a), min(size, a) + 1))
+            require(required_counts <= counts, "Lemma 1 count coverage failed")
             monotone += 1
 
         # Lemma 2: the level rises and falls (after endpoint reversal so both coordinates advance positively).
@@ -73,13 +111,24 @@ def audit_lemmas(a):
                         + [w_word[r % n] for r in range(t + b - 1, t + b - length - 1, -1)]
                         + [u_word[r % n] for r in range(t + b - length, t + s_cnt - length)]
                     )
-                    assert len(set(cols)) == length + s_cnt
+                    require(len(set(cols)) == length + s_cnt, "Lemma 2 rainbow split route failed")
                     split += 1
     print(f"PASS side={n} intervals={monotone} split_routes={split}")
 
 
-if __name__ == "__main__":
-    if not __debug__:
-        raise SystemExit("Run with assertions enabled (do not pass -O)")
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args:
+        raise ValueError("Usage: python3 verification/proof_check.py")
+    bytes_cache = {}
     for a_val in range(2, 13):
-        audit_lemmas(a_val)
+        audit_lemmas(a_val, repo_root=ROOT, bytes_cache=bytes_cache)
+    summary = verify_release_integrity(ROOT, bytes_cache=bytes_cache)
+    print(f"RELEASE INTEGRITY OK: {summary['files_verified']} files verified")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as exc:
+        sys.exit(f"ERROR: {exc}")

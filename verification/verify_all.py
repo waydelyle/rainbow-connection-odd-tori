@@ -15,23 +15,44 @@ Verifies:
 5. 10 hostile negative controls (structural mutations, extra color above D,
    negative color, single-edge color corruption on square and rectangular tori,
    sub-diameter palettes, and an exact RC=PASS / SRC=FAIL separation control).
+6. Post-semantic release integrity (inventory, .git checks, closed-schema
+   .zenodo.json with ORCID checksum, PNG structure, pinned digests, SHA256SUMS).
 
 Run from the repository root:
     python3 verification/verify_all.py
 """
-from collections import deque
-from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "verification"))
+sys.dont_write_bytecode = True
+
+from collections import deque
+import os
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 from formula import diagonal_edges, diagonal_words
+from integrity import (
+    decode_strict_utf8_lf,
+    get_repo_root,
+    parse_strict_int,
+    read_repo_file_bytes,
+    require,
+    require_int,
+    split_lf_lines,
+    verify_release_integrity,
+)
 from verify import parse_coloring, verify_rc_graph, verify_src_graph
+
+ROOT = get_repo_root(__file__)
 
 
 def shortest_delta(src, dst, mod):
     """Signed shortest cyclic displacement in [-floor(mod/2), floor(mod/2)]."""
+    require_int(src, "src")
+    require_int(dst, "dst")
+    require_int(mod, "mod", min_val=1)
     d = (dst - src) % mod
     if d > mod // 2:
         d -= mod
@@ -44,6 +65,10 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
     Returns a list of length L = i_steps + j_steps of 'H' or 'V' choices at
     consecutive levels t0, t0+1, ..., t0+L-1 (mod n) using L distinct colors.
     """
+    require_int(a, "a", min_val=2)
+    require_int(t0, "t0", min_val=0)
+    require_int(i_steps, "i_steps", min_val=0)
+    require_int(j_steps, "j_steps", min_val=0)
     n = 2 * a + 1
     z_col = a - 1
     length = i_steps + j_steps
@@ -63,7 +88,7 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
 
     # Case 1: Full 2a-cycle (length == 2a and loop absent -> i == j == a).
     if length == 2 * a and not has_loop:
-        assert i_steps == a and j_steps == a
+        require(i_steps == a and j_steps == a, "Full cycle requires i_steps == j_steps == a")
         # Orient the 2a-cycle consistently starting from Z.
         choice = {}
         cur = z_col
@@ -76,7 +101,7 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
                     cur = nxt
                     break
         seq = [choice[r] for r in indices]
-        assert seq.count("H") == i_steps
+        require(seq.count("H") == i_steps, "Full cycle H-step count mismatch")
         return seq
 
     # Case 2: Vertex-disjoint paths (at most one containing Z with optional loop).
@@ -87,7 +112,7 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
             continue
         if not adj[c] and not (c == z_col and has_loop):
             continue
-        # Find path vertices via BFS/DFS.
+        # Find path vertices via BFS.
         comp_verts = []
         q = deque([c])
         visited.add(c)
@@ -100,6 +125,7 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
                     q.append(w)
         # Order vertices along the path from an endpoint (degree <= 1).
         endpoints = [u for u in comp_verts if len(adj[u]) <= 1]
+        require(len(endpoints) >= 1, "Component missing path endpoint")
         start = endpoints[0]
         ordered_v = [start]
         ordered_e = []
@@ -160,14 +186,14 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
             lo_idx, hi_idx = 0, 1
         else:
             options = [orient_path(ordered_v, ordered_e, pos)[::-1] for pos in range(len(ordered_v))]
-            # options is list of (h_cnt, choice_dict) indexed by root_pos
             lo_idx = min(range(len(options)), key=lambda idx: options[idx][0])
             hi_idx = max(range(len(options)), key=lambda idx: options[idx][0])
         min_h += options[lo_idx][0]
         max_h += options[hi_idx][0]
         comp_states.append((options, lo_idx, hi_idx))
 
-    assert min_h <= i_steps <= max_h, f"Target {i_steps} outside [{min_h}, {max_h}]"
+    if not (min_h <= i_steps <= max_h):
+        raise ValueError(f"Target {i_steps} outside [{min_h}, {max_h}]")
 
     # Walk component indices one by one from lo_idx toward hi_idx until sum == i_steps.
     chosen_idx = [lo for _, lo, _ in comp_states]
@@ -180,14 +206,13 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
         while pos != hi and cur_h != i_steps:
             nxt_pos = pos + step
             delta = options[nxt_pos][0] - options[pos][0]
-            # Discrete IVT: |delta| <= 1, so we cannot overshoot i_steps when cur_h < i_steps.
             pos = nxt_pos
             cur_h += delta
             chosen_idx[ci] = pos
             if cur_h == i_steps:
                 break
 
-    assert cur_h == i_steps
+    require(cur_h == i_steps, "Lemma 1 orientation failed to hit target H count")
     choice = {}
     for (options, _, _), idx in zip(comp_states, chosen_idx):
         choice.update(options[idx][1])
@@ -196,6 +221,9 @@ def constructive_route_lemma1(a, t0, i_steps, j_steps, h_word, v_word):
 
 def constructive_geodesic_square(a, u, v, h_word, v_word):
     """Return an explicit rainbow geodesic [v_0=u, ..., v_d=v] from paper/PROOF.md."""
+    require_int(a, "a", min_val=2)
+    require_int(u, "u", min_val=0)
+    require_int(v, "v", min_val=0)
     n = 2 * a + 1
     z_col = a - 1
     ux, uy = divmod(u, n)
@@ -217,7 +245,7 @@ def constructive_geodesic_square(a, u, v, h_word, v_word):
 
     # Same level-change sign: (+x, -y) raises t, (-x, +y) lowers t.
     if (dx > 0 and dy < 0) or (dx < 0 and dy > 0):
-        reversed_endpoints = (dx < 0)
+        reversed_endpoints = dx < 0
         sx, sy = (vx, vy) if reversed_endpoints else (ux, uy)
         i_steps = abs(dx)
         j_steps = abs(dy)
@@ -236,8 +264,8 @@ def constructive_geodesic_square(a, u, v, h_word, v_word):
         return path
 
     # Opposite level-change sign: (+x, +y) or (-x, -y).
-    # Fix #1: Reverse endpoints if needed so both coordinates move positively.
-    reversed_endpoints = (dx < 0)
+    # Reverse endpoints if needed so both coordinates move positively.
+    reversed_endpoints = dx < 0
     sx, sy = (vx, vy) if reversed_endpoints else (ux, uy)
     i_steps = abs(dx)
     j_steps = abs(dy)
@@ -294,7 +322,14 @@ def constructive_geodesic_square(a, u, v, h_word, v_word):
     return path
 
 
-def verify_odd_squares():
+def _read_witness_lines(repo_root, fname, bytes_cache):
+    rel = f"witnesses/{fname}"
+    raw = read_repo_file_bytes(repo_root, rel, bytes_cache=bytes_cache)
+    text = decode_strict_utf8_lf(raw, require_trailing_lf=True, ascii_only=True, label=rel)
+    return split_lf_lines(text, label=rel)
+
+
+def verify_odd_squares(repo_root=ROOT, bytes_cache=None):
     print("=== 1. Odd Square Tori n = 5, 7, ..., 25 (Constructive + Zero-Formula Checks) ===")
     total_pairs = 0
     for a in range(2, 13):
@@ -312,11 +347,12 @@ def verify_odd_squares():
             edge_color[(v, u)] = c
 
         # Cross-check against archived witness file for n <= 21.
-        archived = ROOT / "witnesses" / f"square{n}.edges"
         archive_tag = "beyond-archive"
-        if archived.exists():
-            assert archived.read_text(encoding="ascii").splitlines() == lines, f"Mismatch on {archived}"
-            archive_tag = f"matches {archived.name}"
+        if n <= 21:
+            fname = f"square{n}.edges"
+            archived_lines = _read_witness_lines(repo_root, fname, bytes_cache)
+            require(archived_lines == lines, f"Mismatch on witnesses/{fname}")
+            archive_tag = f"matches {fname}"
 
         # Verify explicit rainbow geodesic for 100% of unordered pairs {u, v}.
         size = n * n
@@ -327,29 +363,37 @@ def verify_odd_squares():
                 vx, vy = divmod(v, n)
                 dist = min(abs(ux - vx), n - abs(ux - vx)) + min(abs(uy - vy), n - abs(uy - vy))
                 path = constructive_geodesic_square(a, u, v, h_word, v_word)
-                assert path[0] == u and path[-1] == v, f"Bad endpoints for {u}->{v}"
-                assert len(path) - 1 == dist, f"Non-geodesic path for {u}->{v}: {len(path)-1} != {dist}"
+                if path[0] != u or path[-1] != v:
+                    raise ValueError(f"Bad endpoints for {u}->{v}")
+                if len(path) - 1 != dist:
+                    raise ValueError(f"Non-geodesic path for {u}->{v}: {len(path) - 1} != {dist}")
                 used_mask = 0
                 for p, q in zip(path, path[1:]):
                     c = edge_color.get((p, q))
-                    assert c is not None and 0 <= c < d, f"Non-edge or bad color ({p},{q})"
+                    if c is None or not (0 <= c < d):
+                        raise ValueError(f"Non-edge or bad color ({p},{q})")
                     bit = 1 << c
-                    assert not (used_mask & bit), f"Repeated color {c} on {u}->{v} (n={n})"
+                    if used_mask & bit:
+                        raise ValueError(f"Repeated color {c} on {u}->{v} (n={n})")
                     used_mask |= bit
                 pairs_checked += 1
 
-        assert pairs_checked == size * (size - 1) // 2
+        require(pairs_checked == size * (size - 1) // 2, "Pair count mismatch")
         total_pairs += pairs_checked
 
         # Also run independent zero-formula shortest-path DAG DP for n <= 19.
         dag_tag = "constructive-certificate"
         if n <= 19:
             msg = verify_src_graph(n, n, d, graph)
-            assert f"colors={d}/{d} D={d}" in msg
+            require(f"colors={d}/{d} D={d}" in msg, "Zero-formula DAG DP verification failed")
             dag_tag = "constructive + zero-formula DAG DP"
-        print(f"PASS C_{n} [] C_{n}: V={size} E={2*size} k=D={d} pairs={pairs_checked:,} ({archive_tag}; {dag_tag})")
+        print(
+            f"PASS C_{n} [] C_{n}: V={size} E={2 * size} k=D={d} "
+            f"pairs={pairs_checked:,} ({archive_tag}; {dag_tag})"
+        )
 
-    assert total_pairs == 589644, f"Expected 589,644 pairs, got {total_pairs}"
+    if total_pairs != 589644:
+        raise ValueError(f"Expected 589,644 pairs, got {total_pairs}")
     print(f"TOTAL ODD SQUARE UNORDERED PAIRS VERIFIED (n=5..25): {total_pairs:,}\n")
 
 
@@ -366,11 +410,11 @@ def verify_c3_base_case():
     graph = parse_coloring(3, 3, 2, lines)
     src_msg = verify_src_graph(3, 3, 2, graph)
     rc_msg = verify_rc_graph(3, 3, 2, graph)
-    assert "colors=2/2 D=2 ordered=72 pairs=36" in src_msg
+    require("colors=2/2 D=2 ordered=72 pairs=36" in src_msg, "C_3 [] C_3 base case failed")
     print(f"{src_msg} | {rc_msg}\n")
 
 
-def verify_archived_witnesses():
+def verify_archived_witnesses(repo_root=ROOT, bytes_cache=None):
     print("=== 3. Four Odd Rectangular Tori & All Remaining Archived Witnesses ===")
     rect_specs = [
         (5, 7, 5, "5x7_5_0_0.edges"),
@@ -380,13 +424,12 @@ def verify_archived_witnesses():
     ]
     rect_pairs = 0
     for m, n, k, fname in rect_specs:
-        p = ROOT / "witnesses" / fname
-        graph = parse_coloring(m, n, k, p.read_text(encoding="ascii").splitlines())
+        graph = parse_coloring(m, n, k, _read_witness_lines(repo_root, fname, bytes_cache))
         msg = verify_src_graph(m, n, k, graph)
-        assert f"colors={k}/{k} D={k}" in msg
+        require(f"colors={k}/{k} D={k}" in msg, f"Odd rectangular witness failed: {fname}")
         rect_pairs += (m * n) * (m * n - 1) // 2
         print(f"ODD RECT {fname}: {msg}")
-    assert rect_pairs == 5150
+    require(rect_pairs == 5150, "Odd rectangular pair total mismatch")
 
     other_pos = [
         (5, 5, 4, "5x5_4_1_1.edges"),
@@ -406,21 +449,23 @@ def verify_archived_witnesses():
         (21, 21, 20, "square21.edges"),
     ]
     for m, n, k, fname in other_pos:
-        p = ROOT / "witnesses" / fname
-        graph = parse_coloring(m, n, k, p.read_text(encoding="ascii").splitlines())
+        graph = parse_coloring(m, n, k, _read_witness_lines(repo_root, fname, bytes_cache))
         msg = verify_src_graph(m, n, k, graph)
-        assert f"colors={k}/{k} D={k}" in msg
+        require(f"colors={k}/{k} D={k}" in msg, f"Archived witness failed: {fname}")
         print(f"ARCHIVED {fname}: {msg}")
 
     # Intentional negative calibration control: corrupt.edges
-    p_neg = ROOT / "witnesses" / "corrupt.edges"
-    graph_neg = parse_coloring(6, 6, 6, p_neg.read_text(encoding="ascii").splitlines())
+    graph_neg = parse_coloring(6, 6, 6, _read_witness_lines(repo_root, "corrupt.edges", bytes_cache))
     try:
         verify_src_graph(6, 6, 6, graph_neg)
-        raise AssertionError("corrupt.edges unexpectedly passed")
     except ValueError as exc:
-        assert str(exc) == "no rainbow geodesic 0->12 at distance 2"
+        require(
+            str(exc) == "no rainbow geodesic 0->12 at distance 2",
+            "corrupt.edges produced unexpected rejection message",
+        )
         print(f"CALIBRATION NEGATIVE corrupt.edges: REJECTED as expected ({exc})\n")
+    else:
+        raise ValueError("corrupt.edges unexpectedly passed")
 
 
 def expect_reject(fn, label):
@@ -429,13 +474,13 @@ def expect_reject(fn, label):
     except ValueError as exc:
         print(f"PASS {label}: rejected ({exc})")
         return
-    raise AssertionError(f"Hostile negative control did NOT reject: {label}")
+    raise ValueError(f"Hostile negative control did NOT reject: {label}")
 
 
-def run_hostile_negative_controls():
+def run_hostile_negative_controls(repo_root=ROOT, bytes_cache=None):
     print("=== 4. Hostile Negative Controls (10 Independent Controls) ===")
-    sq5_lines = (ROOT / "witnesses" / "square5.edges").read_text(encoding="ascii").splitlines()
-    rect57_lines = (ROOT / "witnesses" / "5x7_5_0_0.edges").read_text(encoding="ascii").splitlines()
+    sq5_lines = _read_witness_lines(repo_root, "square5.edges", bytes_cache)
+    rect57_lines = _read_witness_lines(repo_root, "5x7_5_0_0.edges", bytes_cache)
 
     # NC1: Missing edge
     expect_reject(lambda: parse_coloring(5, 5, 4, sq5_lines[:-1]), "NC1 missing edge (49/50 on C_5 [] C_5)")
@@ -447,7 +492,7 @@ def run_hostile_negative_controls():
     expect_reject(lambda: parse_coloring(5, 5, 4, ["0 2 0"] + sq5_lines[1:]), "NC3 non-edge (0, 2)")
 
     # NC4: Reversed endpoint order u > v
-    u0, v0, c0 = sq5_lines[0].split()
+    u0, v0, c0 = sq5_lines[0].split(" ")
     expect_reject(lambda: parse_coloring(5, 5, 4, [f"{v0} {u0} {c0}"] + sq5_lines[1:]), "NC4 reversed endpoint order")
 
     # NC5: Extra color above D (c = k = 4 on 4-coloring)
@@ -457,19 +502,16 @@ def run_hostile_negative_controls():
     expect_reject(lambda: parse_coloring(5, 5, 4, [f"{u0} {v0} -1"] + sq5_lines[1:]), "NC6 negative color c=-1")
 
     # NC7: Single-edge color corruption on C_5 [] C_5 breaks rainbow geodesic
-    mut_c = (int(c0) + 1) % 4
+    mut_c = (parse_strict_int(c0, "c0") + 1) % 4
     mut_sq5 = parse_coloring(5, 5, 4, [f"{u0} {v0} {mut_c}"] + sq5_lines[1:])
     expect_reject(lambda: verify_src_graph(5, 5, 4, mut_sq5), "NC7 1-edge color mutation on C_5 [] C_5")
 
     # NC8: Single-edge color corruption on C_5 [] C_7 breaks rainbow geodesic
-    ru, rv, rc = rect57_lines[0].split()
-    mut_rect = parse_coloring(5, 7, 5, [f"{ru} {rv} {(int(rc) + 1) % 5}"] + rect57_lines[1:])
+    ru, rv, rc = rect57_lines[0].split(" ")
+    mut_rect = parse_coloring(5, 7, 5, [f"{ru} {rv} {(parse_strict_int(rc, 'rc') + 1) % 5}"] + rect57_lines[1:])
     expect_reject(lambda: verify_src_graph(5, 7, 5, mut_rect), "NC8 1-edge color mutation on C_5 [] C_7")
 
     # NC9: Exact RC=PASS / SRC=FAIL separation control on C_5 [] C_5 (k = 6).
-    # Row 0 edges have colors [0, 0, 1, 2, 5]; other rows [0, 1, 2, 0, 1]; columns [3, 4, 5, 3, 4].
-    # Pair (0, 2) has unique geodesic 0-1-2 colored [0, 0] (not rainbow -> SRC MUST FAIL),
-    # while non-geodesic path 0-4-3-2 uses distinct colors [5, 2, 1] (RC PASSES).
     sep_lines = []
     row0 = [0, 0, 1, 2, 5]
     row_other = [0, 1, 2, 0, 1]
@@ -477,17 +519,15 @@ def run_hostile_negative_controls():
     for x in range(5):
         for y in range(5):
             s = x * 5 + y
-            # Horizontal edge (x, y) -- (x, y+1)
             hy = x * 5 + (y + 1) % 5
             hc = row0[y] if x == 0 else row_other[y]
             sep_lines.append(f"{min(s, hy)} {max(s, hy)} {hc}")
-            # Vertical edge (x, y) -- (x+1, y)
             vx = ((x + 1) % 5) * 5 + y
             vc = col_cols[x]
             sep_lines.append(f"{min(s, vx)} {max(s, vx)} {vc}")
     sep_graph = parse_coloring(5, 5, 6, sep_lines)
     rc_ok = verify_rc_graph(5, 5, 6, sep_graph)
-    assert rc_ok.startswith("PASS_RC")
+    require(rc_ok.startswith("PASS_RC"), "NC9 RC check unexpectedly failed")
     expect_reject(
         lambda: verify_src_graph(5, 5, 6, sep_graph),
         "NC9 non-geodesic rainbow path rejected by src checker (RC=PASS, SRC=FAIL)",
@@ -508,11 +548,26 @@ def run_hostile_negative_controls():
     print("ALL 10 HOSTILE NEGATIVE CONTROLS PASSED\n")
 
 
-if __name__ == "__main__":
-    if not __debug__:
-        raise SystemExit("Run with assertions enabled (do not pass -O)")
-    verify_odd_squares()
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args:
+        raise ValueError("Usage: python3 verification/verify_all.py")
+    bytes_cache = {}
+    verify_odd_squares(ROOT, bytes_cache)
     verify_c3_base_case()
-    verify_archived_witnesses()
-    run_hostile_negative_controls()
+    verify_archived_witnesses(ROOT, bytes_cache)
+    run_hostile_negative_controls(ROOT, bytes_cache)
+    print("=== 5. Post-Semantic Release Integrity ===")
+    summary = verify_release_integrity(ROOT, bytes_cache=bytes_cache)
+    print(
+        f"PASS RELEASE INTEGRITY: files={summary['files_verified']} "
+        f"immutable={summary['immutable_verified']} png_present={summary['png_present']}\n"
+    )
     print("ALL VERIFICATION CHECKS PASSED 100%")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as exc:
+        sys.exit(f"ERROR: {exc}")
